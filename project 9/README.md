@@ -23,6 +23,7 @@ We separated model validation from observation validation so that we can validat
 
 # Pseudocode
 ```
+testing pull request
 CLASS HiddenMarkov
  
     CONSTRUCTOR(init_probs, trans_probs, emit_probs)        # finish what P08 planned
