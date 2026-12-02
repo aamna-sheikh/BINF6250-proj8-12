@@ -218,8 +218,14 @@ We kept the tolerance adjustable since we only tested it using one HMM configura
 3. We wanted to make sure our implementation worked with different numbers of hidden states and emission symbols, rather than only the example provided.
 4. We decided to return the forward and backward matrices along with the posterior probabilities so that these values can be reused in Project 10.
 
-# Future Projects
+# Real-World Applications
+*Applications of Forward, Backward and Forward-Backward Algorithm in the Real World* 
 
+The current project reflects how we use these algorithms within Hidden Markov Models from a Bioinformatics perspective. Here are a few real-world examples of its application: 
+* Speech Recognition & Audio Processing
+* Finance & Economics
+* Healthcare & Physiological Monitoring
+* Environmental and Hazard Monitoring
 # Successes
 
 - *Reusing Code from Project 08:* We were able to build on our previous implementation rather than starting from scratch. We combined the Viterbi and Forward calculations into a shared method, which helped us reduce repeated code.
@@ -250,6 +256,9 @@ I feel like I'm slowly getting more comfortable with the process of programming 
 ## Graziano
 
 ## Kailey
+The series of Hidden Markov Model projects have been an interesting experience for me. Reviewing and creating code with open-ended flexibility has been both difficult yet intriguing. Project 08 was a learning curve for us, as there were some aspects that were left open to interpretation and some were not addressed. With the feedback received, we were able to construct a more cohesive Project 09 that utilizes NumPy arrays, expands on the parent class ```HiddenMarkov``` to construct children classes of the algorithms via inheritance, and design more tests for validation. 
+
+The coding aspect for Project 09 is applicable to my independent project for the lab section. A goal I had for myself for the lab section was to learn object-oriented programming, but I am happy I get to practice more. Using inheritance was a small victory for me; however there is much more to explore. A big question is "when to use a certain coding technique over another?" For example, we used multiple classes here, but others could have continueed with one class or imported a python script onto a Jupyter notebook. I believe with time and practice, this question might be answered. 
 
 # Generative AI Appendix
 Aamna: I used ChatGPT and Claude to understand and to incorporate peer review feedback, and to review and debug our code. Most of my AI use was for testing: understanding what to test and why, working through small examples, calculating expected values, writing test cases, and designing and interpreting the tolerance experiment. Using both tools gave me different explanations when I was stuck on a concept.
