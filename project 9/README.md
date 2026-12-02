@@ -22,116 +22,175 @@ We separated model validation from observation validation so that we can validat
 
 
 # Pseudocode
+
 ```
-testing pull request
+
 CLASS HiddenMarkov
- 
-    CONSTRUCTOR(init_probs, trans_probs, emit_probs)        # finish what P08 planned
-        derive states from the initial-probability keys
-        derive alphabet from the emission-dictionary keys
-        validate (same checks as the Project 08 pseudocode)
-        store log_initial, log_transition, log_emission      # safe_log once, here
- 
-    METHOD check_observations(observations)                  # moved out of Viterbi
-        IF any observation is outside the alphabet
-            REPORT an invalid observation
- 
+
+    CONSTRUCTOR(init_probs, trans_probs, emit_probs)
+        derive ordered tuple of states from init_probs keys
+        CALL validate_model() on the input dictionaries
+        derive ordered tuple of unique alphabet symbols from emit_probs
+        build state_idx and symbol_idx lookup maps
+
+        allocate 1D array init_probs[K]
+        allocate 2D array trans_probs[K, K]
+        allocate 2D array emit_probs[K, M]
+        populate arrays from input dictionaries (default missing emissions to 0.0)
+
+        VERIFY each probability vector/row sums to 1.0 (within 1e-9)
+
+    METHOD validate_model()
+        VERIFY states is non-empty and matches keys in trans_probs and emit_probs
+        VERIFY alphabet is non-empty
+        CALL check_probabilities() on initial, transition, and emission distributions
+
+    METHOD check_probabilities(probabilities, name)
+        VERIFY every probability is within [0, 1] and sums to 1.0 (within 1e-9)
+
+    HELPER _log(probability)
+        RETURN -inf if probability == 0, otherwise ln(probability)
+
+    HELPER _sym(symbol)
+        RETURN column index of symbol from symbol_idx
+
+    METHOD check_observations(observations)
+        IF observations is empty
+            RETURN
+        IF any symbol is outside alphabet
+            RAISE ValueError
+
     METHOD log_sum_exp(values)
         largest = maximum of values
-        IF largest is negative infinity
-            RETURN negative infinity
-        RETURN largest + log( sum of exp(value - largest) for each value )
- 
-    METHOD fill_table(observations, combine)                 # shared by Viterbi and Forward
-        create score table, one column per position, keyed by state
-        create previous-state table, initially NONE
- 
+        IF largest is -inf
+            RETURN -inf
+        RETURN largest + ln( sum of exp(value - largest) for each value )
+
+    METHOD fill_table(observations, algorithm)
+        CALL check_observations(observations)
+        create scores[K, N] filled with -inf
+        create previous[K, N] filled with NONE
+
+        IF N == 0
+            RETURN scores, previous
+
         INITIALIZATION
-            FOR each state
-                score[0][state] = log_initial[state]
-                                  + log_emission[state][observations[0]]
- 
+            FOR each state index i
+                scores[i, 0] = _log(init_probs[i])
+                               + _log(emit_probs[i, _sym(observations[0])])
+
         RECURSION
-            FOR each position t after the first
-                FOR each current state
-                    candidates = empty
-                    FOR each possible preceding state
-                        candidates[preceding state] =
-                            score[t - 1][preceding state]
-                            + log_transition[preceding state][current state]
- 
-                    IF combine is MAX
-                        best = preceding state with the greatest candidate
-                        score[t][current state] = candidates[best]
-                        previous[t][current state] = best
-                    IF combine is SUM
-                        score[t][current state] = log_sum_exp(all candidates)
- 
-                    add log_emission[current state][observations[t]]
-                        to score[t][current state]
- 
-        RETURN score table, previous-state table
- 
+            FOR position t from 1 to N - 1
+                FOR each current state index j
+                    create candidates[K] filled with -inf
+                    FOR each preceding state index i
+                        candidates[i] = scores[i, t - 1]
+                                        + _log(trans_probs[i, j])
+                                        + _log(emit_probs[j, _sym(observations[t])])
+
+                    IF algorithm is "viterbi"
+                        best_idx = argmax(candidates)
+                        scores[j, t] = candidates[best_idx]
+                        previous[j, t] = best_idx
+                    ELSE IF algorithm is "forward"
+                        scores[j, t] = log_sum_exp(candidates)
+                    ELSE
+                        RAISE ValueError
+
+        RETURN scores, previous
+
+
+CLASS Viterbi EXTENDS HiddenMarkov
+
     METHOD viterbi(observations)
-        check_observations
-        scores, previous = fill_table(observations, MAX)
-        TERMINATION and TRACEBACK exactly as in Project 08
-        RETURN path, best log probability                    # return, not print
- 
+        scores, previous = fill_table(observations, "viterbi")
+        IF observations is empty
+            RETURN empty list, 0.0
+
+        TERMINATION
+            final = argmax(scores[:, last])
+            best_log = scores[final, last]
+            IF best_log is -inf
+                RAISE ValueError (no valid path)
+
+        TRACEBACK
+            path = [final]
+            FOR position t from N - 1 down to 1
+                append previous[path[-1], t] to path
+            reverse path and map indices back to state names
+
+        RETURN path, best_log
+
+
+CLASS ForwardBackward EXTENDS HiddenMarkov
+
     METHOD forward(observations)
-        check_observations
-        log_alpha, (ignored) = fill_table(observations, SUM)
- 
+        log_alpha, _ = fill_table(observations, "forward")
+        IF observations is empty
+            RETURN log_alpha, 0.0
+
         TERMINATION
-            log_px = log_sum_exp( log_alpha[last][state] for each state )
+            log_px = log_sum_exp(log_alpha[:, last])
+            IF log_px is -inf
+                RAISE ValueError (no valid path)
+
         RETURN log_alpha, log_px
- 
+
     METHOD backward(observations)
-        check_observations
-        create log_beta table, one column per position, keyed by state
- 
+        CALL check_observations(observations)
+        create log_beta[K, N] filled with -inf
+        IF N == 0
+            RETURN log_beta, 0.0
+
         INITIALIZATION
-            FOR each state
-                log_beta[last][state] = 0                    # log of 1
- 
+            set log_beta[:, last] = 0.0                     # ln(1)
+
         RECURSION
-            FOR each position t from second-to-last down to the first
-                FOR each current state
-                    terms = empty
-                    FOR each possible next state
-                        add to terms:
-                            log_transition[current state][next state]
-                            + log_emission[next state][observations[t + 1]]
-                            + log_beta[t + 1][next state]
-                    log_beta[t][current state] = log_sum_exp(terms)
- 
+            FOR position t from N - 2 down to 0
+                FOR each current state index i
+                    create terms[K] filled with -inf
+                    FOR each next state index j
+                        terms[j] = _log(trans_probs[i, j])
+                                   + _log(emit_probs[j, _sym(observations[t + 1])])
+                                   + log_beta[j, t + 1]
+                    log_beta[i, t] = log_sum_exp(terms)
+
         TERMINATION
-            log_px = log_sum_exp(
-                         log_initial[state]
-                         + log_emission[state][observations[0]]
-                         + log_beta[0][state]
-                         for each state )
+            create start_terms[K] filled with -inf
+            FOR each state index i
+                start_terms[i] = _log(init_probs[i])
+                                 + _log(emit_probs[i, _sym(observations[0])])
+                                 + log_beta[i, 0]
+            log_px = log_sum_exp(start_terms)
+            IF log_px is -inf
+                RAISE ValueError (no valid path)
+
         RETURN log_beta, log_px
- 
-    METHOD forward_backward(observations)
+
+    METHOD forward_backward(observations, tolerance = 1e-6)
+        IF tolerance < 0
+            RAISE ValueError
+        CALL check_observations(observations)
+
         log_alpha, log_px_forward  = forward(observations)
         log_beta,  log_px_backward = backward(observations)
- 
+
         VALIDATION
-            IF log_px_forward is negative infinity
-                REPORT that no valid path can produce the observations
+            IF log_px_forward is -inf
+                RAISE ValueError (no valid path)
             IF |log_px_forward - log_px_backward| > tolerance
-                REPORT a forward/backward mismatch
- 
+                RAISE ValueError (forward/backward mismatch)
+
         POSTERIORS
-            FOR each position t
-                FOR each state
-                    posterior[t][state] = exp( log_alpha[t][state]
-                                               + log_beta[t][state]
-                                               - log_px_forward )
-                CHECK the posteriors at position t sum approximately to 1
- 
-        RETURN posterior, log_alpha, log_beta, log_px_forward   
+            create posterior[K, N] filled with 0.0
+            FOR position t from 0 to N - 1
+                FOR each state index i
+                    posterior[i, t] = exp( log_alpha[i, t]
+                                           + log_beta[i, t]
+                                           - log_px_forward )
+                VERIFY sum of posterior[:, t] is close to 1.0 (within tolerance)
+
+        RETURN posterior, log_alpha, log_beta, log_px_forward
 
 ```
 # Notebook Usage
@@ -195,8 +254,74 @@ Although 1e-8 worked for all our tested sequences, we chose 1e-6 as our default 
 
 We kept the tolerance adjustable since we only tested it using one HMM configuration.
 
-# Biological, Computational, Algorithmic Considerations
+# Questions to Consider
 
+1. Write the Viterbi recurrence from your Project 08 README next to an empty box labeled "Forward." What is the *one* change you expect to make?
+The main difference is replacing the maximum operation with a summation. In log space, we replace the maximum operation with log-sum-exp.
+
+2.  Why might an analyst prefer posterior probabilities over a single Viterbi path when annotating, say, exon boundaries?
+Posterior probabilities provide a measure of uncertainty at each position in a biological sequence. Viterbi identifies the single most probable hidden state path without indicating the confidence of individual state assignments. This is useful when identifying uncertain exon boundaries.
+
+3. Why does the backward matrix start at 1 rather than 0? What is the probability of observing "nothing more"?
+The backward matrix is initialized to 1 because there are no remaining observations to process at the final position. The probability of observing nothing more is 1, which corresponds to 0 in log space.
+
+4. Check the formula for $P(x)$ from the backward matrix against the definitions of $\alpha_t(i)$ and $\beta_t(i)$.
+The conditional independence properties of an HMM allow us to multiply the Forward and Backward probabilities to obtain the joint probability of the entire observation sequence and state $i$.
+
+$$
+P(x)=\sum_{i=1}^{K}\alpha_t(i)\beta_t(i)
+$$
+
+Substituting the initial Forward probability gives:
+
+$$
+P(x)=\sum_{i=1}^{K}\pi_i b_i(x_1)\beta_1(i)
+$$
+
+This confirms the Backward termination formula.
+
+5. At every position *t*, the posteriors over all states should sum to 1. Why is that a powerful test of your entire implementation?
+It is powerfull because the posterior calculation depends on both the Forward and Backward matrices, and also the total observation sequence likelihood. But this test alone doesn't guarantee that the implementation is correct, since some errors may still produe normalize posterior distributions.
+
+6. Return to the question left open in Project 8. Using posteriors, can you now build a small example where the sequence of individually most probable states differs from the Viterbi path? Can the posterior-decoded path even be *impossible* under the model?
+Viterbi identifies the most probable complete hidden state sequence, while posterior decoding independently selects the most probable state at each position.
+
+Consider an HMM with initial probabilities:
+
+$$
+\pi=[0.40,0.35,0.25]
+$$
+
+And transition matrix:
+
+$$
+T=
+\begin{bmatrix}
+0.5 & 0 & 0.5\\
+0 & 1 & 0\\
+0.4 & 0.6 & 0
+\end{bmatrix}
+$$
+
+Assuming all states emit $x$ with probability 1, for the sequence $(x,x)$, Viterbi selects $(B,B)$, while posterior decoding selects $(A,B)$. The posterior-decoded path is impossible because the transition probability from $A$ to $B$ is zero.
+
+7. Why does factoring out the largest term make log-sum-exp safe? What goes wrong numerically if you exponentiate the raw log values first?
+Factoring out the largest term ensures that the largest exponent is zero and all remaining exponents are non-positive. Exponentiating extremely negative log-probabilities directly may cause numerical underflow. Subtracting the maximum preserves relative contributions and improves numerical stability.
+
+8. If you use scaling, how do you recover $\log P(x)$ from the scale factors?
+The original sequence probability can be recovered by multiplying the normalization factors. Taking the logarithm converts the product into a summation:
+
+$$
+\log P(x)=\sum_{t=1}^{N}\log c_t
+$$
+
+9. Does `numpy` or `scipy` already provide a stable log-sum-exp? Is using it acceptable here?
+Yes. Both packages functions that would provide the correct results. I would not use this functions, since we are trying to understand all the steps and how the numeric stability is important to be assimilated.
+
+10. Floating-point addition is not associative: $(a+b)+c$ need not equal $a+(b+c)$ in a computer. Given that, is the statement above reasonable? What tolerance would you actually use, and on what scale (probability or log-probability)?
+The statement is reasonable because the Forward and Backward algorithms calculate the same likelihood from opposite directions. Exact equality may fail due to floating-point rounding errors. I would use a tolerance of $10^{-6}$ in log-probability space to avoid issues associated with numerical underflow.
+
+# Biological, Computational, Algorithmic Considerations
 
 *Biological*
 
@@ -254,6 +379,9 @@ That being said, I still need quite a bit of help and time to understand what I 
 I feel like I'm slowly getting more comfortable with the process of programming itself. I'm spending less time trying to understand the basic structure of the code and more time thinking about how to improve it, which has been a nice change to notice in myself.
 
 ## Graziano
+The project helped me to understand how to adapt the Viterbi algorithm to implement the Forward, Backward, and Forward-Backward algorithms. I learned that the most probable hidden state sequence is not necessarily the same as the sequence of individually most probable states. It was also useful to understand how numerical underflow can cause computational errors and how different algorithms can share the same dynamic programming structure.
+
+This class made me realize the importance of working together as a group to solve problems. Collaborating with classmates allowed me to gain different perspectives on the same problem, explore alternative approaches, and work toward a solution.
 
 ## Kailey
 The series of Hidden Markov Model projects have been an interesting experience for me. Reviewing and creating code with open-ended flexibility has been both difficult yet intriguing. Project 08 was a learning curve for us, as there were some aspects that were left open to interpretation and some were not addressed. With the feedback received, we were able to construct a more cohesive Project 09 that utilizes NumPy arrays, expands on the parent class ```HiddenMarkov``` to construct children classes of the algorithms via inheritance, and design more tests for validation. 
@@ -261,4 +389,7 @@ The series of Hidden Markov Model projects have been an interesting experience f
 The coding aspect for Project 09 is applicable to my independent project for the lab section. A goal I had for myself for the lab section was to learn object-oriented programming, but I am happy I get to practice more. Using inheritance was a small victory for me; however there is much more to explore. A big question is "when to use a certain coding technique over another?" For example, we used multiple classes here, but others could have continueed with one class or imported a python script onto a Jupyter notebook. I believe with time and practice, this question might be answered. 
 
 # Generative AI Appendix
+
 Aamna: I used ChatGPT and Claude to understand and to incorporate peer review feedback, and to review and debug our code. Most of my AI use was for testing: understanding what to test and why, working through small examples, calculating expected values, writing test cases, and designing and interpreting the tolerance experiment. Using both tools gave me different explanations when I was stuck on a concept.
+
+Graziano: Used Claude Opus 5.5 to understand the algorithm concept and request to provide different examples. I also request the help to build the pseudocode.
